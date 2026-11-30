@@ -7,6 +7,7 @@
 
 class QCloseEvent;
 class QComboBox;
+class QEvent;
 class QFrame;
 class QListWidget;
 class QListWidgetItem;
@@ -27,6 +28,7 @@ public:
     void startLocalFileIndexing();
 
 protected:
+    void changeEvent(QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -40,6 +42,8 @@ private:
     void applyTheme(Theme theme);
     void setWorkspaceFullscreen(bool enabled);
     void toggleWorkspaceFullscreen();
+    void applyWorkspaceFullscreenChrome(bool enabled);
+    void focusFullscreenWorkspace();
     void syncWorkspaceFullscreenButton();
 
     ToolRegistry& registry_;

@@ -14,6 +14,7 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLayout>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPalette>
 #include <QPushButton>
@@ -527,6 +528,26 @@ void MainWindow::startLocalFileIndexing()
     homePage_->startLocalFileIndexing();
 }
 
+void MainWindow::changeEvent(QEvent* event)
+{
+    QMainWindow::changeEvent(event);
+    if (event->type() != QEvent::WindowStateChange || workspaceFullscreenGuard_
+        || !workspaceFullscreen_ || isFullScreen()) {
+        return;
+    }
+    const auto* stateEvent = static_cast<const QWindowStateChangeEvent*>(event);
+    if (!stateEvent->oldState().testFlag(Qt::WindowFullScreen)) {
+        return;
+    }
+    // The window manager already left fullscreen. Sync the shell only.
+    workspaceFullscreenGuard_ = true;
+    applyWorkspaceFullscreenChrome(false);
+    if (QLayout* pageLayout = centralWidget() ? centralWidget()->layout() : nullptr) {
+        pageLayout->activate();
+    }
+    workspaceFullscreenGuard_ = false;
+}
+
 void MainWindow::closeEvent(QCloseEvent* event)
 {
     setWorkspaceFullscreen(false);
@@ -783,9 +804,7 @@ void MainWindow::showToolOverview(const QString& toolId)
     pages_->setCurrentWidget(toolPage_);
     if (workspaceFullscreen_) {
         toolPage_->setProperty("workspaceFullscreen", true);
-        if (QWidget* surface = toolPage_->findChild<QWidget*>(QStringLiteral("gameSurface"))) {
-            surface->setFocus(Qt::OtherFocusReason);
-        }
+        focusFullscreenWorkspace();
     }
     syncWorkspaceFullscreenButton();
 }
@@ -816,6 +835,51 @@ void MainWindow::syncWorkspaceFullscreenButton()
     button->setAccessibleName(button->text());
 }
 
+void MainWindow::applyWorkspaceFullscreenChrome(bool enabled)
+{
+    workspaceFullscreen_ = enabled;
+    if (sidebar_) {
+        sidebar_->setVisible(!enabled);
+    }
+    if (sidebarSeparator_) {
+        sidebarSeparator_->setVisible(!enabled);
+    }
+    const QVariant property = enabled ? QVariant(true) : QVariant();
+    setProperty("workspaceFullscreen", property);
+    if (toolPage_) {
+        toolPage_->setProperty("workspaceFullscreen", property);
+    }
+    syncWorkspaceFullscreenButton();
+}
+
+void MainWindow::focusFullscreenWorkspace()
+{
+    if (!toolPage_) {
+        return;
+    }
+    // An enabled line edit owns digits and Enter. Canvas-only games still take focus.
+    QLineEdit* editor = nullptr;
+    const auto edits = toolPage_->findChildren<QLineEdit*>();
+    for (QLineEdit* edit : edits) {
+        if (!edit->isEnabled()) {
+            continue;
+        }
+        if (edit->hasFocus()) {
+            return;
+        }
+        if (!editor) {
+            editor = edit;
+        }
+    }
+    if (editor) {
+        editor->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+    if (QWidget* surface = toolPage_->findChild<QWidget*>(QStringLiteral("gameSurface"))) {
+        surface->setFocus(Qt::OtherFocusReason);
+    }
+}
+
 void MainWindow::setWorkspaceFullscreen(bool enabled)
 {
     if (workspaceFullscreenGuard_ || enabled == workspaceFullscreen_) {
@@ -829,33 +893,10 @@ void MainWindow::setWorkspaceFullscreen(bool enabled)
     if (enabled) {
         preFullscreenGeometry_ = saveGeometry();
         preFullscreenMaximized_ = isMaximized();
-        workspaceFullscreen_ = true;
-        setProperty("workspaceFullscreen", true);
-        toolPage_->setProperty("workspaceFullscreen", true);
-        if (sidebar_) {
-            sidebar_->hide();
-        }
-        if (sidebarSeparator_) {
-            sidebarSeparator_->hide();
-        }
+        applyWorkspaceFullscreenChrome(true);
         showFullScreen();
-        syncWorkspaceFullscreenButton();
-        if (QWidget* surface = toolPage_->findChild<QWidget*>(QStringLiteral("gameSurface"))) {
-            surface->setFocus(Qt::OtherFocusReason);
-        }
     } else {
-        workspaceFullscreen_ = false;
-        if (sidebar_) {
-            sidebar_->show();
-        }
-        if (sidebarSeparator_) {
-            sidebarSeparator_->show();
-        }
-        setProperty("workspaceFullscreen", QVariant());
-        if (toolPage_) {
-            toolPage_->setProperty("workspaceFullscreen", QVariant());
-        }
-        syncWorkspaceFullscreenButton();
+        applyWorkspaceFullscreenChrome(false);
         if (preFullscreenMaximized_) {
             showMaximized();
         } else {
@@ -863,6 +904,7 @@ void MainWindow::setWorkspaceFullscreen(bool enabled)
             restoreGeometry(preFullscreenGeometry_);
         }
     }
+    focusFullscreenWorkspace();
     if (QLayout* pageLayout = centralWidget() ? centralWidget()->layout() : nullptr) {
         pageLayout->activate();
     }
