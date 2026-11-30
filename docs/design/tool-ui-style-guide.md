@@ -29,9 +29,9 @@
 所有工具由 `MainWindow::showToolOverview()` 放入统一详情页。
 
 ```text
-┌──────────────────────────────────────────────────────┐
-│ ← 返回  工具名称、描述、分类、本地状态       ☆ 收藏 │
-└──────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│ ← 返回  工具名称、描述、分类、本地状态          全屏  ☆ 收藏 │
+└──────────────────────────────────────────────────────────────┘
 
 ┌──────────────────────────────────────────────────────┐
 │                    工具工作区                        │
@@ -57,11 +57,22 @@
 - `toolDetailCategory`
 - `toolDetailLocalState`
 - `toolDetailFavoriteButton`
+- `toolFullscreenButton`
 - `toolDetailScroll`
 - `toolWorkspaceHost`
 - `toolWorkspaceFrame`
 
 `toolWorkspaceFrame` 使用 `workspaceKind` 动态属性区分 `tool` 与 `game`。非游戏样式必须限定在 `workspaceKind="tool"` 范围内，避免覆盖小游戏视觉。
+
+全屏工作空间：
+
+- 标题栏在 `toolDetailFavoriteButton` 之前提供可勾选按钮 `toolFullscreenButton`。关闭时文本为“全屏”，开启时为“退出全屏”。辅助名称与可见文本一致。
+- 按钮的 tooltip 和 accessible description 包含平台全屏快捷键（`QKeySequence::FullScreen`），并说明当前小游戏或小工具的工作空间会占满屏幕、侧边栏会被隐藏，再次激活仍停留在当前页面。
+- 该快捷键只在详情页为当前页时切换全屏。首页和设置页不进入全屏。
+- 进入全屏后窗口占满屏幕，仅隐藏 `sidebar` 和 `sidebarSeparator`。工作区因此变宽。顶部返回、底部“返回上一页”、标题、描述、分类、本地状态和收藏保持可见，文本、tooltip 和 accessible description 不变。
+- 再次按下全屏快捷键或按钮只退出全屏，不离开当前工具。
+- `Esc`、两个返回按钮、`Ctrl/Cmd+K`、收藏和分类上下文保持原行为。`Esc` 与返回按钮离开工具并退出全屏。`Ctrl/Cmd+K` 回到首页并聚焦搜索，同时退出全屏。
+- 切换导航、离开详情页或关闭窗口时退出全屏。不记住全屏状态，保存的窗口几何是进入全屏之前的尺寸。
 
 ## 4. 工作区结构
 

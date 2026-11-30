@@ -11,10 +11,13 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QFrame>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScreen>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QTemporaryDir>
@@ -44,6 +47,13 @@ void clickItem(QListWidget* list, QListWidgetItem* item)
     QCoreApplication::processEvents();
 }
 
+void pressFullScreen(QWidget* widget)
+{
+    const QKeyCombination combination = QKeySequence(QKeySequence::FullScreen)[0];
+    QTest::keyClick(widget, combination.key(), combination.keyboardModifiers());
+    QCoreApplication::processEvents();
+}
+
 QPushButton* buttonWithText(QWidget* widget, const QString& text)
 {
     const auto buttons = widget->findChildren<QPushButton*>();
@@ -62,6 +72,7 @@ private slots:
     void searchIntersectsActiveView();
     void practicalNavigationShortcutsRecentsAndTheme();
     void toolWidgetActions();
+    void workspaceFullscreenForToolsAndGames();
 };
 
 void ShellInteractionsTest::searchIntersectsActiveView()
@@ -329,6 +340,302 @@ void ShellInteractionsTest::toolWidgetActions()
     QCOMPARE(byteCount->text(), QStringLiteral("8"));
     buttonWithText(statistics.get(), QStringLiteral("清空"))->click();
     QCOMPARE(characterCount->text(), QStringLiteral("0"));
+}
+
+void ShellInteractionsTest::workspaceFullscreenForToolsAndGames()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QSettings storage(directory.filePath(QStringLiteral("fullscreen.ini")), QSettings::IniFormat);
+    Settings settings(storage);
+    ToolHistory history(storage);
+    ToolRegistry registry;
+    registerBuiltinTools(registry);
+
+    MainWindow window(registry, settings, history);
+    window.resize(1000, 680);
+    window.show();
+    QCoreApplication::processEvents();
+
+    auto* navigation = window.findChild<QListWidget*>(QStringLiteral("mainNavigation"));
+    auto* grid = window.findChild<ToolGrid*>(QStringLiteral("toolGrid"));
+    auto* pages = window.findChild<QStackedWidget*>(QStringLiteral("mainPages"));
+    auto* search = window.findChild<QLineEdit*>(QStringLiteral("globalSearch"));
+    auto* heading = window.findChild<QLabel*>(QStringLiteral("pageHeading"));
+    auto* sidebar = window.findChild<QWidget*>(QStringLiteral("sidebar"));
+    auto* separator = window.findChild<QWidget*>(QStringLiteral("sidebarSeparator"));
+    auto* themeSelector = window.findChild<QComboBox*>(QStringLiteral("themeSelector"));
+    QVERIFY(navigation);
+    QVERIFY(grid);
+    QVERIFY(pages);
+    QVERIFY(search);
+    QVERIFY(heading);
+    QVERIFY(sidebar);
+    QVERIFY(separator);
+    QVERIFY(themeSelector);
+
+    const QString fullscreenShortcut =
+        QKeySequence(QKeySequence::FullScreen).toString(QKeySequence::NativeText);
+    QVERIFY(!fullscreenShortcut.isEmpty());
+    pressFullScreen(&window);
+    QVERIFY(!window.isFullScreen());
+    QVERIFY(sidebar->isVisible());
+    QVERIFY(separator->isVisible());
+
+    QListWidgetItem* settingsItem = itemWithText(navigation, QStringLiteral("设置"));
+    QVERIFY(settingsItem);
+    clickItem(navigation, settingsItem);
+    pressFullScreen(&window);
+    QVERIFY(!window.isFullScreen());
+    QCOMPARE(pages->currentWidget()->objectName(), QStringLiteral("settingsPage"));
+
+    QListWidgetItem* practical = itemWithText(navigation, QStringLiteral("实用工具"));
+    QListWidgetItem* development = itemWithText(navigation, QStringLiteral("开发工具"));
+    QVERIFY(practical);
+    QVERIFY(development);
+    clickItem(navigation, practical);
+    clickItem(navigation, development);
+    ToolCard* jsonCard = grid->cardForTool(QStringLiteral("json-formatter"));
+    QVERIFY(jsonCard);
+    jsonCard->findChild<QPushButton*>(QStringLiteral("openButton"))->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(pages->currentWidget()->objectName(), QStringLiteral("toolPage_json-formatter"));
+
+    window.resize(1000, 680);
+    QCoreApplication::processEvents();
+    auto* page = pages->currentWidget();
+    auto* fullscreenButton = page->findChild<QPushButton*>(QStringLiteral("toolFullscreenButton"));
+    auto* frame = page->findChild<QFrame*>(QStringLiteral("toolWorkspaceFrame"));
+    auto* headerBack = page->findChild<QPushButton*>(QStringLiteral("toolHeaderBackButton"));
+    auto* backButton = page->findChild<QPushButton*>(QStringLiteral("backButton"));
+    auto* description = page->findChild<QLabel*>(QStringLiteral("toolDetailDescription"));
+    auto* favoriteButton = page->findChild<QPushButton*>(QStringLiteral("toolDetailFavoriteButton"));
+    QVERIFY(fullscreenButton);
+    QVERIFY(frame);
+    QVERIFY(headerBack);
+    QVERIFY(backButton);
+    QVERIFY(description);
+    QVERIFY(favoriteButton);
+    QCOMPARE(fullscreenButton->text(), QStringLiteral("全屏"));
+    QVERIFY(!fullscreenButton->isChecked());
+    QVERIFY(fullscreenButton->toolTip().contains(fullscreenShortcut));
+    QVERIFY(fullscreenButton->toolTip().contains(QStringLiteral("工作空间")));
+    QVERIFY(fullscreenButton->toolTip().contains(QStringLiteral("侧边栏")));
+    QVERIFY(fullscreenButton->toolTip().contains(QStringLiteral("当前页面")));
+    QCOMPARE(fullscreenButton->accessibleName(), QStringLiteral("全屏"));
+    QVERIFY(!fullscreenButton->accessibleDescription().isEmpty());
+    QVERIFY(fullscreenButton->accessibleDescription().contains(fullscreenShortcut));
+    QVERIFY(fullscreenButton->isVisible());
+
+    const QString headerBackText = headerBack->text();
+    const QString headerBackTip = headerBack->toolTip();
+    const QString headerBackDescription = headerBack->accessibleDescription();
+    const QString backText = backButton->text();
+    const QString backTip = backButton->toolTip();
+    const QString backDescription = backButton->accessibleDescription();
+    const QString descriptionText = description->text();
+    const QString favoriteText = favoriteButton->text();
+    const QString favoriteTip = favoriteButton->toolTip();
+    const QString favoriteDescription = favoriteButton->accessibleDescription();
+    const int normalFrameWidth = frame->width();
+    QVERIFY(normalFrameWidth > 0);
+
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!sidebar->isVisible());
+    QVERIFY(!separator->isVisible());
+    QVERIFY(window.isFullScreen());
+    QCOMPARE(window.property("workspaceFullscreen").toBool(), true);
+    QCOMPARE(page->property("workspaceFullscreen").toBool(), true);
+    QVERIFY(fullscreenButton->isChecked());
+    QCOMPARE(fullscreenButton->text(), QStringLiteral("退出全屏"));
+    QCOMPARE(fullscreenButton->accessibleName(), QStringLiteral("退出全屏"));
+    const int fullscreenFrameWidth = frame->width();
+    QVERIFY2(fullscreenFrameWidth > normalFrameWidth,
+             qPrintable(QStringLiteral("fullscreen frame %1, normal frame %2, window %3x%4")
+                            .arg(fullscreenFrameWidth)
+                            .arg(normalFrameWidth)
+                            .arg(window.width())
+                            .arg(window.height())));
+    QVERIFY(headerBack->isVisible());
+    QVERIFY(backButton->isVisible());
+    QVERIFY(description->isVisible());
+    QVERIFY(favoriteButton->isVisible());
+    QCOMPARE(headerBack->text(), headerBackText);
+    QCOMPARE(headerBack->toolTip(), headerBackTip);
+    QCOMPARE(headerBack->accessibleDescription(), headerBackDescription);
+    QCOMPARE(backButton->text(), backText);
+    QCOMPARE(backButton->toolTip(), backTip);
+    QCOMPARE(backButton->accessibleDescription(), backDescription);
+    QCOMPARE(description->text(), descriptionText);
+    QCOMPARE(favoriteButton->text(), favoriteText);
+    QCOMPARE(favoriteButton->toolTip(), favoriteTip);
+    QCOMPARE(favoriteButton->accessibleDescription(), favoriteDescription);
+
+    pressFullScreen(&window);
+    QVERIFY(!window.isFullScreen());
+    QVERIFY(!window.property("workspaceFullscreen").toBool());
+    QVERIFY(sidebar->isVisible());
+    QVERIFY(separator->isVisible());
+    QCOMPARE(pages->currentWidget()->objectName(), QStringLiteral("toolPage_json-formatter"));
+    QCOMPARE(fullscreenButton->text(), QStringLiteral("全屏"));
+    QVERIFY(!fullscreenButton->isChecked());
+    QVERIFY2(frame->width() < fullscreenFrameWidth,
+             qPrintable(QStringLiteral("restored frame %1, fullscreen frame %2")
+                            .arg(frame->width())
+                            .arg(fullscreenFrameWidth)));
+
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(window.isFullScreen());
+    QTest::keyClick(&window, Qt::Key_Escape);
+    QCoreApplication::processEvents();
+    QVERIFY(!window.isFullScreen());
+    QVERIFY(!window.property("workspaceFullscreen").toBool());
+    QVERIFY(sidebar->isVisible());
+    QVERIFY(separator->isVisible());
+    QCOMPARE(navigation->currentItem(), development);
+    QCOMPARE(heading->text(), QStringLiteral("分类：开发工具"));
+    QCOMPARE(grid->toolIds(),
+             QStringList({QStringLiteral("json-formatter"),
+                          QStringLiteral("uuid-generator")}));
+
+    QListWidgetItem* games = itemWithText(navigation, QStringLiteral("小游戏"));
+    QVERIFY(games);
+    clickItem(navigation, games);
+    ToolCard* snakeCard = grid->cardForTool(QStringLiteral("snake"));
+    QVERIFY(snakeCard);
+    snakeCard->findChild<QPushButton*>(QStringLiteral("openButton"))->click();
+    QCoreApplication::processEvents();
+    QCOMPARE(pages->currentWidget()->objectName(), QStringLiteral("toolPage_snake"));
+    page = pages->currentWidget();
+    fullscreenButton = page->findChild<QPushButton*>(QStringLiteral("toolFullscreenButton"));
+    auto* surface = page->findChild<QWidget*>(QStringLiteral("gameSurface"));
+    auto* status = page->findChild<QLabel*>(QStringLiteral("gameStatus"));
+    headerBack = page->findChild<QPushButton*>(QStringLiteral("toolHeaderBackButton"));
+    QVERIFY(fullscreenButton);
+    QVERIFY(surface);
+    QVERIFY(status);
+    QVERIFY(headerBack);
+    QCOMPARE(fullscreenButton->text(), QStringLiteral("全屏"));
+    QVERIFY(!fullscreenButton->isChecked());
+    QVERIFY(fullscreenButton->toolTip().contains(fullscreenShortcut));
+    // createSnakeWidget() starts the game immediately, so the status is no longer the shell default.
+    const QString gameStatusBeforeFullscreen = status->text();
+    QVERIFY(!gameStatusBeforeFullscreen.isEmpty());
+
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(window.isFullScreen());
+    QVERIFY(surface->isVisible());
+    QCOMPARE(status->text(), gameStatusBeforeFullscreen);
+    QVERIFY(surface->hasFocus());
+    QTest::keyClick(&window, Qt::Key_F11);
+    QCoreApplication::processEvents();
+    QCOMPARE(status->text(), gameStatusBeforeFullscreen);
+    QCOMPARE(pages->currentWidget()->objectName(), QStringLiteral("toolPage_snake"));
+    QVERIFY(!window.isFullScreen());
+    QVERIFY(sidebar->isVisible());
+
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(window.isFullScreen());
+    QVERIFY(surface->isVisible());
+    QTest::mouseClick(headerBack, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!window.isFullScreen());
+    QVERIFY(!window.property("workspaceFullscreen").toBool());
+    QVERIFY(sidebar->isVisible());
+    QVERIFY(separator->isVisible());
+    QCOMPARE(heading->text(), QStringLiteral("分类：小游戏"));
+    QVERIFY(grid->toolIds().contains(QStringLiteral("snake")));
+
+    clickItem(navigation, development);
+    jsonCard = grid->cardForTool(QStringLiteral("json-formatter"));
+    QVERIFY(jsonCard);
+    jsonCard->findChild<QPushButton*>(QStringLiteral("openButton"))->click();
+    QCoreApplication::processEvents();
+    page = pages->currentWidget();
+    fullscreenButton = page->findChild<QPushButton*>(QStringLiteral("toolFullscreenButton"));
+    QVERIFY(fullscreenButton);
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(window.isFullScreen());
+    QTest::keyClick(&window, Qt::Key_K, Qt::ControlModifier);
+    QCoreApplication::processEvents();
+    QCOMPARE(navigation->currentRow(), 0);
+    QCOMPARE(heading->text(), QStringLiteral("工具首页"));
+    QVERIFY(search->hasFocus());
+    QVERIFY(sidebar->isVisible());
+    QVERIFY(separator->isVisible());
+    QVERIFY(!window.isFullScreen());
+    QVERIFY(!window.property("workspaceFullscreen").toBool());
+
+    ToolCard* homeTool = grid->cardForTool(QStringLiteral("json-formatter"));
+    QVERIFY(homeTool);
+    homeTool->findChild<QPushButton*>(QStringLiteral("openButton"))->click();
+    QCoreApplication::processEvents();
+    page = pages->currentWidget();
+    fullscreenButton = page->findChild<QPushButton*>(QStringLiteral("toolFullscreenButton"));
+    QVERIFY(fullscreenButton);
+    themeSelector->setCurrentIndex(themeSelector->findData(static_cast<int>(Theme::Dark)));
+    QCoreApplication::processEvents();
+    QCOMPARE(settings.theme(), Theme::Dark);
+    window.resize(1000, 680);
+    QCoreApplication::processEvents();
+    QVERIFY(fullscreenButton->isVisible());
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(window.isFullScreen());
+    QVERIFY(fullscreenButton->isVisible());
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!window.isFullScreen());
+    QVERIFY(fullscreenButton->isVisible());
+
+    themeSelector->setCurrentIndex(themeSelector->findData(static_cast<int>(Theme::System)));
+    QCoreApplication::processEvents();
+    QCOMPARE(settings.theme(), Theme::System);
+    window.resize(1000, 680);
+    QCoreApplication::processEvents();
+    QVERIFY(fullscreenButton->isVisible());
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(window.isFullScreen());
+    QVERIFY(fullscreenButton->isVisible());
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(!window.isFullScreen());
+    QVERIFY(fullscreenButton->isVisible());
+
+    window.resize(1000, 680);
+    QCoreApplication::processEvents();
+    const QSize normalWindowSize = window.size();
+    QTest::mouseClick(fullscreenButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(window.isFullScreen());
+    window.close();
+    QCoreApplication::processEvents();
+
+    MainWindow restored(registry, settings, history);
+    restored.show();
+    QCoreApplication::processEvents();
+    QVERIFY(!restored.isFullScreen());
+    QVERIFY(!restored.property("workspaceFullscreen").toBool());
+    QVERIFY(restored.findChild<QWidget*>(QStringLiteral("sidebar"))->isVisible());
+    QVERIFY(restored.findChild<QWidget*>(QStringLiteral("sidebarSeparator"))->isVisible());
+    const int widthDelta = qAbs(restored.width() - normalWindowSize.width());
+    const int heightDelta = qAbs(restored.height() - normalWindowSize.height());
+    const int availableWidth = restored.screen()->availableGeometry().width();
+    QVERIFY2(heightDelta <= 8
+                 && (widthDelta <= 8 || restored.width() >= availableWidth - 8),
+             qPrintable(QStringLiteral("restored %1x%2, pre-fullscreen %3x%4, available width %5")
+                            .arg(restored.width())
+                            .arg(restored.height())
+                            .arg(normalWindowSize.width())
+                            .arg(normalWindowSize.height())
+                            .arg(availableWidth)));
+    restored.close();
 }
 
 }  // namespace

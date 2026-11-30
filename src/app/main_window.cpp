@@ -11,13 +11,16 @@
 #include <QFont>
 #include <QFormLayout>
 #include <QFrame>
+#include <QKeySequence>
 #include <QLabel>
+#include <QLayout>
 #include <QListWidget>
 #include <QPalette>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QVariant>
@@ -161,7 +164,7 @@ QString themeStyleSheet(Theme theme)
         QLabel#toolDetailCategory { color: %8; font-size: 12px; }
         QLabel#toolDetailLocalState { color: %12; font-size: 12px; font-weight: 600; }
         QPushButton#toolHeaderBackButton, QPushButton#toolDetailFavoriteButton,
-        QPushButton#backButton {
+        QPushButton#toolFullscreenButton, QPushButton#backButton {
             background: %5;
             border: 1px solid %9;
             border-radius: 8px;
@@ -170,7 +173,13 @@ QString themeStyleSheet(Theme theme)
             font-weight: 600;
         }
         QPushButton#toolHeaderBackButton:hover, QPushButton#toolDetailFavoriteButton:hover,
+        QPushButton#toolFullscreenButton:hover,
         QPushButton#backButton:hover { background: %10; color: %7; border-color: %7; }
+        QPushButton#toolFullscreenButton:checked {
+            background: %10;
+            color: %7;
+            border-color: %7;
+        }
         QScrollArea#toolDetailScroll, QWidget#toolWorkspaceHost { background: transparent; }
         QFrame#toolWorkspaceFrame[workspaceKind="tool"] {
             background: %2;
@@ -404,11 +413,14 @@ MainWindow::MainWindow(ToolRegistry& registry, Settings& settings, ToolHistory& 
     pages_->addWidget(settingsPage_);
 
     auto* separator = new QFrame(this);
+    separator->setObjectName(QStringLiteral("sidebarSeparator"));
     separator->setFrameShape(QFrame::VLine);
     separator->setFrameShadow(QFrame::Plain);
+    sidebarSeparator_ = separator;
 
     auto* sidebar = new QWidget(this);
     sidebar->setObjectName(QStringLiteral("sidebar"));
+    sidebar_ = sidebar;
     sidebar->setMinimumWidth(220);
     sidebar->setMaximumWidth(230);
     auto* sidebarLayout = new QVBoxLayout(sidebar);
@@ -464,6 +476,7 @@ MainWindow::MainWindow(ToolRegistry& registry, Settings& settings, ToolHistory& 
     auto* searchShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_K), this);
     searchShortcut->setContext(Qt::ApplicationShortcut);
     connect(searchShortcut, &QShortcut::activated, this, [this] {
+        setWorkspaceFullscreen(false);
         pages_->setCurrentWidget(homePage_);
         navigation_->setCurrentRow(0);
         setPracticalSubcategoriesVisible(false);
@@ -485,6 +498,13 @@ MainWindow::MainWindow(ToolRegistry& registry, Settings& settings, ToolHistory& 
             homePage_->showHome();
             navigation_->setCurrentRow(0);
             setPracticalSubcategoriesVisible(false);
+        }
+    });
+    auto* fullscreenShortcut = new QShortcut(QKeySequence(QKeySequence::FullScreen), this);
+    fullscreenShortcut->setContext(Qt::ApplicationShortcut);
+    connect(fullscreenShortcut, &QShortcut::activated, this, [this] {
+        if (toolPage_ != nullptr && pages_->currentWidget() == toolPage_) {
+            toggleWorkspaceFullscreen();
         }
     });
 
@@ -509,6 +529,7 @@ void MainWindow::startLocalFileIndexing()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    setWorkspaceFullscreen(false);
     settings_.setWindowGeometry(saveGeometry());
     settings_.setWindowState(saveState());
     QMainWindow::closeEvent(event);
@@ -598,6 +619,7 @@ QWidget* MainWindow::createSettingsPage()
 
 void MainWindow::handleNavigation(QListWidgetItem* item)
 {
+    setWorkspaceFullscreen(false);
     const QString view = item->data(kViewRole).toString();
     const bool showPracticalSubcategories = view == QStringLiteral("categories")
         || item->data(kPracticalSubcategoryRole).toBool();
@@ -667,6 +689,18 @@ void MainWindow::showToolOverview(const QString& toolId)
                                       : tr("● 完全在本机运行，不会上传内容"), toolPage_);
     localState->setObjectName(QStringLiteral("toolDetailLocalState"));
 
+    const QString fullscreenShortcut =
+        QKeySequence(QKeySequence::FullScreen).toString(QKeySequence::NativeText);
+    const QString fullscreenDescription = tr(
+        "全屏显示当前小游戏或小工具的工作空间，并隐藏侧边栏（%1）。再次激活仍停留在当前页面。")
+                                             .arg(fullscreenShortcut);
+    auto* fullscreenButton = new QPushButton(toolPage_);
+    fullscreenButton->setObjectName(QStringLiteral("toolFullscreenButton"));
+    fullscreenButton->setCheckable(true);
+    fullscreenButton->setToolTip(fullscreenDescription);
+    fullscreenButton->setAccessibleDescription(fullscreenDescription);
+    connect(fullscreenButton, &QPushButton::clicked, this, &MainWindow::toggleWorkspaceFullscreen);
+
     auto* favoriteButton = new QPushButton(toolPage_);
     favoriteButton->setObjectName(QStringLiteral("toolDetailFavoriteButton"));
     favoriteButton->setToolTip(tr("切换此工具的收藏状态"));
@@ -702,6 +736,7 @@ void MainWindow::showToolOverview(const QString& toolId)
     headerLayout->setSpacing(14);
     headerLayout->addWidget(topBackButton, 0, Qt::AlignTop);
     headerLayout->addLayout(titleColumn, 1);
+    headerLayout->addWidget(fullscreenButton, 0, Qt::AlignTop);
     headerLayout->addWidget(favoriteButton, 0, Qt::AlignTop);
 
     auto* backButton = new QPushButton(tr("返回上一页"), toolPage_);
@@ -746,11 +781,92 @@ void MainWindow::showToolOverview(const QString& toolId)
 
     pages_->addWidget(toolPage_);
     pages_->setCurrentWidget(toolPage_);
+    if (workspaceFullscreen_) {
+        toolPage_->setProperty("workspaceFullscreen", true);
+        if (QWidget* surface = toolPage_->findChild<QWidget*>(QStringLiteral("gameSurface"))) {
+            surface->setFocus(Qt::OtherFocusReason);
+        }
+    }
+    syncWorkspaceFullscreenButton();
 }
 
 void MainWindow::returnToPreviousView()
 {
+    setWorkspaceFullscreen(false);
     pages_->setCurrentWidget(homePage_);
+}
+
+void MainWindow::toggleWorkspaceFullscreen()
+{
+    setWorkspaceFullscreen(!workspaceFullscreen_);
+}
+
+void MainWindow::syncWorkspaceFullscreenButton()
+{
+    if (!toolPage_) {
+        return;
+    }
+    auto* button = toolPage_->findChild<QPushButton*>(QStringLiteral("toolFullscreenButton"));
+    if (!button) {
+        return;
+    }
+    const QSignalBlocker blocker(button);
+    button->setChecked(workspaceFullscreen_);
+    button->setText(workspaceFullscreen_ ? tr("退出全屏") : tr("全屏"));
+    button->setAccessibleName(button->text());
+}
+
+void MainWindow::setWorkspaceFullscreen(bool enabled)
+{
+    if (workspaceFullscreenGuard_ || enabled == workspaceFullscreen_) {
+        return;
+    }
+    if (enabled && (toolPage_ == nullptr || pages_->currentWidget() != toolPage_)) {
+        return;
+    }
+
+    workspaceFullscreenGuard_ = true;
+    if (enabled) {
+        preFullscreenGeometry_ = saveGeometry();
+        preFullscreenMaximized_ = isMaximized();
+        workspaceFullscreen_ = true;
+        setProperty("workspaceFullscreen", true);
+        toolPage_->setProperty("workspaceFullscreen", true);
+        if (sidebar_) {
+            sidebar_->hide();
+        }
+        if (sidebarSeparator_) {
+            sidebarSeparator_->hide();
+        }
+        showFullScreen();
+        syncWorkspaceFullscreenButton();
+        if (QWidget* surface = toolPage_->findChild<QWidget*>(QStringLiteral("gameSurface"))) {
+            surface->setFocus(Qt::OtherFocusReason);
+        }
+    } else {
+        workspaceFullscreen_ = false;
+        if (sidebar_) {
+            sidebar_->show();
+        }
+        if (sidebarSeparator_) {
+            sidebarSeparator_->show();
+        }
+        setProperty("workspaceFullscreen", QVariant());
+        if (toolPage_) {
+            toolPage_->setProperty("workspaceFullscreen", QVariant());
+        }
+        syncWorkspaceFullscreenButton();
+        if (preFullscreenMaximized_) {
+            showMaximized();
+        } else {
+            showNormal();
+            restoreGeometry(preFullscreenGeometry_);
+        }
+    }
+    if (QLayout* pageLayout = centralWidget() ? centralWidget()->layout() : nullptr) {
+        pageLayout->activate();
+    }
+    workspaceFullscreenGuard_ = false;
 }
 
 void MainWindow::applyTheme(Theme theme)
